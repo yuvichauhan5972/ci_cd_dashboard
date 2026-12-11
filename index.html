@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="A simple task dashboard deployed with GitHub Actions CI/CD.">
+  <title>DevOps Task Dashboard</title>
+  <link rel="stylesheet" href="css/style.css">
+  <script src="js/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#">Task<span>Flow</span></a>
+    <span class="status"><i></i> CI/CD Demo</span>
+  </header>
+  <main class="container">
+    <section class="welcome">
+      <div><p class="eyebrow">WORKSPACE / OVERVIEW</p><h1>Good work starts<br>with a clear plan.</h1>
+      <p class="sub">Organize your work, track progress, and ship tasks.</p></div>
+      <div class="date-card"><span>TODAY</span><strong id="today">—</strong><small>Make today count.</small></div>
+    </section>
+    <section class="stats" aria-label="Task statistics">
+      <article><span>Total tasks</span><strong id="totalCount">0</strong></article>
+      <article><span>In progress</span><strong id="activeCount">0</strong></article>
+      <article><span>Completed</span><strong id="doneCount">0</strong></article>
+    </section>
+    <section class="panel">
+      <div class="panel-heading"><div><p class="eyebrow">YOUR WORK</p><h2>Task board</h2></div>
+        <div class="filters"><button class="filter active" data-filter="all">All</button><button class="filter" data-filter="active">Active</button><button class="filter" data-filter="done">Done</button></div>
+      </div>
+      <form id="taskForm" class="add-form"><label class="sr-only" for="taskInput">New task</label><input id="taskInput" maxlength="100" placeholder="What needs to get done?" required><button type="submit">+ Add task</button></form>
+      <ul id="taskList" class="task-list" aria-live="polite"></ul>
+      <p id="emptyState" class="empty">No tasks here yet. Add your first task above.</p>
+    </section>
+    <footer>Built for learning GitHub Actions · Deploy automatically on every push to <code>main</code>.</footer>
+  </main>
+</body>
+</html>

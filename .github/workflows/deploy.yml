@@ -1,0 +1,94 @@
+name: Build, Test and Deploy to EC2
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-deployment
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Validate application
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+
+      - name: Run smoke tests
+        run: python tests/smoke-test.py
+
+      - name: Check JavaScript syntax
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --check js/app.js
+
+  deploy:
+    name: Deploy to Ubuntu EC2
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Configure SSH
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_USER: ${{ secrets.EC2_USER }}
+          EC2_SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$EC2_HOST" || { echo "EC2_HOST secret is empty"; exit 1; }
+          test -n "$EC2_USER" || { echo "EC2_USER secret is empty"; exit 1; }
+          test -n "$EC2_SSH_KEY" || { echo "EC2_SSH_KEY secret is empty"; exit 1; }
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$EC2_SSH_KEY" > ~/.ssh/ec2_key
+          chmod 600 ~/.ssh/ec2_key
+          ssh-keyscan -H "$EC2_HOST" >> ~/.ssh/known_hosts
+
+      - name: Prepare EC2 web directory
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_USER: ${{ secrets.EC2_USER }}
+        run: |
+          ssh -i ~/.ssh/ec2_key -o IdentitiesOnly=yes "$EC2_USER@$EC2_HOST" '
+            set -e
+            sudo apt-get update
+            sudo apt-get install -y nginx
+            sudo mkdir -p /var/www/devops-task-dashboard
+            sudo chown -R "$USER":"$USER" /var/www/devops-task-dashboard
+          '
+
+      - name: Copy website to EC2
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_USER: ${{ secrets.EC2_USER }}
+        run: |
+          rsync -az --delete             --exclude='.git/'             --exclude='.github/'             --exclude='README.md'             --exclude='tests/'             -e "ssh -i ~/.ssh/ec2_key -o IdentitiesOnly=yes"             ./ "$EC2_USER@$EC2_HOST:/var/www/devops-task-dashboard/"
+
+      - name: Configure and restart Nginx
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_USER: ${{ secrets.EC2_USER }}
+        run: |
+          ssh -i ~/.ssh/ec2_key -o IdentitiesOnly=yes "$EC2_USER@$EC2_HOST" '
+            set -e
+            printf "%s\n"               "server {"               "    listen 80 default_server;"               "    listen [::]:80 default_server;"               "    server_name _;"               "    root /var/www/devops-task-dashboard;"               "    index index.html;"               "    location / {"               "        try_files \$uri \$uri/ =404;"               "    }"               "}" | sudo tee /etc/nginx/sites-available/devops-task-dashboard > /dev/null
+            sudo ln -sfn /etc/nginx/sites-available/devops-task-dashboard /etc/nginx/sites-enabled/devops-task-dashboard
+            sudo rm -f /etc/nginx/sites-enabled/default
+            sudo nginx -t
+            sudo systemctl enable nginx
+            sudo systemctl restart nginx
+          '
