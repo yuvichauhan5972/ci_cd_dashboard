@@ -1,5 +1,5 @@
 
-name: Complete EC2 CI CD Deployment
+name: Deploy React App to AWS EC2
 
 on:
   push:
@@ -8,116 +8,90 @@ on:
 
   workflow_dispatch:
 
-permissions:
-  contents: read
-
 jobs:
   deploy:
-    name: Deploy Website to EC2
+    name: Build and Deploy
     runs-on: ubuntu-latest
 
     steps:
       # 1. Checkout GitHub repository
-      - name: Checkout source code
+      - name: Checkout Code
         uses: actions/checkout@v4
 
-      # 2. Validate project
-      - name: Validate project files
-        run: |
-          if [ ! -f index.html ]; then
-            echo "ERROR: index.html not found in project root"
-            exit 1
-          fi
+      # 2. Install Node.js
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
 
-      # 3. Configure SSH
-      - name: Configure SSH connection
+      # 3. Install dependencies
+      - name: Install Dependencies
+        run: npm ci
+
+      # 4. Build React application
+      - name: Build React App
+        run: npm run build
+
+      # 5. Configure SSH
+      - name: Configure SSH
         env:
-          EC2_HOST: ${{ secrets.EC2_HOST }}
-          EC2_USER: ${{ secrets.EC2_USER }}
           EC2_SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+          EC2_HOST: ${{ secrets.EC2_HOST }}
         run: |
-          set -e
-
-          if [ -z "$EC2_HOST" ] || [ -z "$EC2_USER" ] || [ -z "$EC2_SSH_KEY" ]; then
-            echo "ERROR: One or more GitHub Secrets are missing"
-            exit 1
-          fi
-
           mkdir -p ~/.ssh
-          chmod 700 ~/.ssh
-
-          printf '%s\n' "$EC2_SSH_KEY" | tr -d '\r' > ~/.ssh/id_rsa
-          chmod 600 ~/.ssh/id_rsa
-
+          echo "$EC2_SSH_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
           ssh-keyscan -H "$EC2_HOST" >> ~/.ssh/known_hosts
 
-          ssh -i ~/.ssh/id_rsa \
-            -o StrictHostKeyChecking=yes \
-            "$EC2_USER@$EC2_HOST" "echo SSH connection successful"
-
-      # 4. Create deployment archive
-      - name: Prepare deployment files
-        run: |
-          tar -czf site.tar.gz \
-            --exclude=.git \
-            --exclude=.github \
-            --exclude=site.tar.gz \
-            .
-
-      # 5. Transfer files to EC2
-      - name: Upload files to EC2
+      # 6. Upload build files to EC2
+      - name: Upload Files to EC2
         env:
           EC2_HOST: ${{ secrets.EC2_HOST }}
           EC2_USER: ${{ secrets.EC2_USER }}
         run: |
-          scp -i ~/.ssh/id_rsa \
-            -o StrictHostKeyChecking=yes \
-            site.tar.gz \
-            "$EC2_USER@$EC2_HOST:/tmp/site.tar.gz"
+          rsync -avz --delete \
+            -e "ssh -i ~/.ssh/id_ed25519" \
+            dist/ \
+            $EC2_USER@$EC2_HOST:/tmp/cicd-portfolio-dist/
 
-      # 6. Install Nginx and deploy application
-      - name: Install Nginx and deploy website
+      # 7. Configure Nginx and deploy
+      - name: Deploy on EC2
         env:
           EC2_HOST: ${{ secrets.EC2_HOST }}
           EC2_USER: ${{ secrets.EC2_USER }}
         run: |
-          ssh -i ~/.ssh/id_rsa \
-            -o StrictHostKeyChecking=yes \
-            "$EC2_USER@$EC2_HOST" << 'ENDSSH'
+          ssh -i ~/.ssh/id_ed25519 \
+            $EC2_USER@$EC2_HOST <<'EOF'
 
             set -e
 
-            # Update Ubuntu
-            sudo apt-get update
-
-            # Install Nginx
-            sudo apt-get install -y nginx
-
-            # Create deployment directory
+            # Create website directory
             sudo mkdir -p /var/www/cicd-portfolio
 
-            # Extract application files
-            sudo tar -xzf /tmp/site.tar.gz \
-              -C /var/www/cicd-portfolio
+            # Copy React build files
+            sudo rsync -av --delete \
+              /tmp/cicd-portfolio-dist/ \
+              /var/www/cicd-portfolio/
 
             # Set permissions
-            sudo chown -R www-data:www-data /var/www/cicd-portfolio
-            sudo chmod -R 755 /var/www/cicd-portfolio
+            sudo chown -R www-data:www-data \
+              /var/www/cicd-portfolio
 
-            # Configure Nginx
-            sudo tee /etc/nginx/sites-available/cicd-portfolio > /dev/null << 'NGINX'
-            server {
-                listen 80;
-                server_name _;
+            # Create Nginx configuration
+            sudo tee /etc/nginx/sites-available/cicd-portfolio > /dev/null <<'NGINX'
+          server {
+              listen 80;
+              server_name _;
 
-                root /var/www/cicd-portfolio;
-                index index.html;
+              root /var/www/cicd-portfolio;
+              index index.html;
 
-                location / {
-                    try_files $uri $uri/ =404;
-                }
-            }
-NGINX
+              location / {
+                  try_files $uri $uri/ /index.html;
+              }
+          }
+          NGINX
 
             # Enable website
             sudo ln -sfn \
@@ -134,16 +108,6 @@ NGINX
             sudo systemctl enable nginx
             sudo systemctl restart nginx
 
-            # Remove temporary archive
-            sudo rm -f /tmp/site.tar.gz
+            echo "Deployment successful!"
 
-            echo "================================"
-            echo "DEPLOYMENT SUCCESSFUL"
-            echo "================================"
-
-            ENDSSH
-
-      # 7. Deployment confirmation
-      - name: Deployment completed
-        run: |
-          echo "Website successfully deployed to EC2!"
+          EOF
