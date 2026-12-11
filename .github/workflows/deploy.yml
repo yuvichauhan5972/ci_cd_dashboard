@@ -1,39 +1,23 @@
 
-name: Deploy React App to AWS EC2
+name: Deploy Static Website to EC2
 
 on:
   push:
     branches:
       - main
-
   workflow_dispatch:
 
 jobs:
   deploy:
-    name: Build and Deploy
+    name: Deploy to AWS EC2
     runs-on: ubuntu-latest
 
     steps:
-      # 1. Checkout GitHub repository
+      # 1. Download repository files
       - name: Checkout Code
         uses: actions/checkout@v4
 
-      # 2. Install Node.js
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 20
-          cache: npm
-
-      # 3. Install dependencies
-      - name: Install Dependencies
-        run: npm ci
-
-      # 4. Build React application
-      - name: Build React App
-        run: npm run build
-
-      # 5. Configure SSH
+      # 2. Configure SSH
       - name: Configure SSH
         env:
           EC2_SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
@@ -44,19 +28,25 @@ jobs:
           chmod 600 ~/.ssh/id_ed25519
           ssh-keyscan -H "$EC2_HOST" >> ~/.ssh/known_hosts
 
-      # 6. Upload build files to EC2
+      # 3. Upload website files
       - name: Upload Files to EC2
         env:
           EC2_HOST: ${{ secrets.EC2_HOST }}
           EC2_USER: ${{ secrets.EC2_USER }}
         run: |
-          rsync -avz --delete \
-            -e "ssh -i ~/.ssh/id_ed25519" \
-            dist/ \
-            $EC2_USER@$EC2_HOST:/tmp/cicd-portfolio-dist/
+          ssh -i ~/.ssh/id_ed25519 \
+            $EC2_USER@$EC2_HOST \
+            "mkdir -p /tmp/cicd-portfolio"
 
-      # 7. Configure Nginx and deploy
-      - name: Deploy on EC2
+          rsync -avz --delete \
+            --exclude='.git/' \
+            --exclude='.github/' \
+            -e "ssh -i ~/.ssh/id_ed25519" \
+            ./ \
+            $EC2_USER@$EC2_HOST:/tmp/cicd-portfolio/
+
+      # 4. Deploy website on EC2
+      - name: Configure Nginx
         env:
           EC2_HOST: ${{ secrets.EC2_HOST }}
           EC2_USER: ${{ secrets.EC2_USER }}
@@ -66,12 +56,16 @@ jobs:
 
             set -e
 
+            # Install Nginx and rsync
+            sudo apt-get update
+            sudo apt-get install -y nginx rsync
+
             # Create website directory
             sudo mkdir -p /var/www/cicd-portfolio
 
-            # Copy React build files
+            # Copy website files
             sudo rsync -av --delete \
-              /tmp/cicd-portfolio-dist/ \
+              /tmp/cicd-portfolio/ \
               /var/www/cicd-portfolio/
 
             # Set permissions
@@ -88,7 +82,7 @@ jobs:
               index index.html;
 
               location / {
-                  try_files $uri $uri/ /index.html;
+                  try_files $uri $uri/ =404;
               }
           }
           NGINX
@@ -98,16 +92,16 @@ jobs:
               /etc/nginx/sites-available/cicd-portfolio \
               /etc/nginx/sites-enabled/cicd-portfolio
 
-            # Remove default Nginx site
+            # Remove default site
             sudo rm -f /etc/nginx/sites-enabled/default
 
-            # Validate Nginx configuration
+            # Test Nginx
             sudo nginx -t
 
-            # Enable and restart Nginx
+            # Restart Nginx
             sudo systemctl enable nginx
             sudo systemctl restart nginx
 
-            echo "Deployment successful!"
+            echo "Static website deployed successfully!"
 
           EOF
